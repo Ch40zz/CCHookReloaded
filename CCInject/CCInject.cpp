@@ -474,16 +474,38 @@ bool InjectDllManualMap(HANDLE processHandle, std::wstring_view dllPath)
 		return false;
 	}
 
+	// Pass the .ini path in lpReserved so manual-mapped DLLs can resolve it without GetModuleFileName
+	struct SConfigPathHint
+	{
+		DWORD magic;
+		wchar_t path[MAX_PATH + 1];
+	};
+	constexpr DWORD kConfigPathHintMagic = 0x4343494E; // 'CCIN' (matches CCHookReloaded/config.h)
+	constexpr size_t kConfigPathHintOffset = 0x100;
+
+	uint32_t remoteConfigHint = 0;
+	const std::wstring iniPath = std::filesystem::path(dllPath).replace_extension(L".ini").wstring();
+	if (iniPath.size() > 0 && iniPath.size() < MAX_PATH)
+	{
+		SConfigPathHint hint = {};
+		hint.magic = kConfigPathHintMagic;
+		wcsncpy_s(hint.path, iniPath.c_str(), iniPath.size());
+		void* pRemoteHint = static_cast<uint8_t*>(pShellcode) + kConfigPathHintOffset;
+		if (!Wpm(pRemoteHint, &hint, sizeof(hint)))
+			return false;
+		remoteConfigHint = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pRemoteHint));
+	}
+
 	uint8_t dllMainShellcode[] = {
 		0x68, 0, 0, 0, 0,	// push <imm32>
 		0x68, 0, 0, 0, 0,	// push <imm32>
 		0x68, 0, 0, 0, 0,	// push <imm32>
 		0xB8, 0, 0, 0, 0,	// mov eax, <imm32>
-		0xFF, 0xD0,			// jmp eax
+		0xFF, 0xD0,			// call eax
 		0xC3				// ret
 	};
 
-	*(uint32_t*)(dllMainShellcode + 0x01) = 0;
+	*(uint32_t*)(dllMainShellcode + 0x01) = remoteConfigHint;
 	*(uint32_t*)(dllMainShellcode + 0x06) = 0x01;
 	*(uint32_t*)(dllMainShellcode + 0x0B) = (uintptr_t)pMemory;
 	*(uint32_t*)(dllMainShellcode + 0x10) = (uintptr_t)pMemory + inh->OptionalHeader.AddressOfEntryPoint;

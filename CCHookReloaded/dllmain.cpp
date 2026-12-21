@@ -2133,6 +2133,9 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 
 		tools::Srand(GetTickCount() * GetCurrentProcessId());
 
+		InitConfigPath(hModule, lpReserved);
+		LoadConfig();
+
 		spoofSeed = cfg.spoofSeed;
 		if (!spoofSeed)
 			spoofSeed = GetTickCount() * tools::Rand();
