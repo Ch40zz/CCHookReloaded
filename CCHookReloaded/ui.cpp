@@ -609,8 +609,9 @@ namespace ui
 			DrawSliderFloat(menuX + 120, menuY + 99,  110, 6, XorString("Head Trace Step"), &cfg.aimbotHeadBoxTraceStep, 0.05f, 2.0f, 0.05f);
 			DrawSliderFloat(menuX + 120, menuY + 112, 110, 6, XorString("Body Trace Step"), &cfg.aimbotBodyBoxTraceStep, 0.05f, 2.0f, 0.05f);
 			DrawSliderFloat(menuX + 120, menuY + 125, 110, 6, XorString("Head Height Offset"), &cfg.aimbotHeadHeightOffset, -10.0f, 10.0f, 0.25f);
-			DrawText(menuX + 120, menuY + 139, 0.105f, 0.105f, colorCheckbox,
-				XorString("-/+ or Arrows: 1 step  |  Shift drag: fine"), 0.0f, 0, 0, ITEM_ALIGN_LEFT, &media.limboFont2);
+			DrawBox2D(menuX + 5, menuY + 137.5f, menuSizeX - 10, 0.5f, colorMenuBo, media.whiteShader);
+			DrawText(menuX + menuSizeX / 2.0f, menuY + 139.5f, 0.11f, 0.11f, colorCheckbox,
+				XorString("-/+ or Arrows: 1 step  |  Shift + drag: fine"), 0.0f, 0, 0, ITEM_ALIGN_CENTER, &media.limboFont2);
 			break;
 		case 1: // Visuals
 			DrawCheckbox(menuX + 10, menuY + 35, XorString("Scoped Walk"), &cfg.scopedWalk);
