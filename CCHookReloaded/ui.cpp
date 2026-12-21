@@ -6,7 +6,7 @@
 
 namespace ui
 {
-	static int16_t btnDelete = 0, btnMouseL = 0;
+	static int16_t btnDelete = 0, btnMouseL = 0, btnLeft = 0, btnRight = 0, btnShift = 0;
 
 	void AdjustFrom640(float *x, float *y, float *w, float *h)
 	{
@@ -330,77 +330,175 @@ namespace ui
 		DrawText(x + w + 2.0f, y + h/2 - textH/2 + 0.5, 0.14f, 0.14f, color, text, 0.0f, 0, 0, ITEM_ALIGN_LEFT, &media.limboFont2);
 
 		if (IsHovering && (btnMouseL & 1))
+		{
 			*state ^= 1;
+			SaveConfig();
+		}
 	}
+	// Active drag state shared by all sliders so pending saves flush on release or menu close
+	static float* activeSlider = nullptr;
+	static bool activeSliderChanged = false;
+	static int dragAnchorX = 0;
+	static float dragAnchorValue = 0.0f;
+	static bool dragFineMode = false;
+
+	void FlushPendingSliderSave()
+	{
+		if (activeSliderChanged)
+		{
+			SaveConfig();
+			activeSliderChanged = false;
+		}
+		activeSlider = nullptr;
+		dragFineMode = false;
+	}
+
 	void DrawSliderFloat(float x, float y, float w, float h, const char* label, float* value, float minV, float maxV, float step, bool showValue = true)
 	{
-		auto SnapToStep = [](float v, float step) -> float {
-				if (step <= 0.0f) return v;
-				// round to nearest step
-				return floorf((v / step) + 0.5f) * step;
+		auto SnapToStep = [](float v, float s) -> float {
+			if (s <= 0.0f) return v;
+			return floorf((v / s) + 0.5f) * s;
 		};
 
 		if (!value || maxV <= minV) return;
 
 		y += 1;
 
-		const bool IsHovering =
+		constexpr float btnW = 9.0f;
+		constexpr float btnGap = 2.0f;
+		constexpr float fineDragScale = 0.15f;
+
+		const float minusX = x;
+		const float barX = x + btnW + btnGap;
+		const float barW = w - 2.0f * (btnW + btnGap);
+		const float plusX = x + w - btnW;
+		if (barW <= 4.0f) return;
+
+		const bool isHoverRow =
 			cgDC_cursorx >= x && cgDC_cursorx < x + w &&
+			cgDC_cursory >= y - 2.0f && cgDC_cursory < y + h;
+		const bool isHoverMinus =
+			cgDC_cursorx >= minusX && cgDC_cursorx < minusX + btnW &&
+			cgDC_cursory >= y && cgDC_cursory < y + h;
+		const bool isHoverPlus =
+			cgDC_cursorx >= plusX && cgDC_cursorx < plusX + btnW &&
+			cgDC_cursory >= y && cgDC_cursory < y + h;
+		const bool isHoverBar =
+			cgDC_cursorx >= barX && cgDC_cursorx < barX + barW &&
 			cgDC_cursory >= y && cgDC_cursory < y + h;
 
-		// Active drag state shared by all sliders
-		static float* activeSlider = nullptr;
+		const float nudgeStep = step > 0.0f ? step : (maxV - minV) * 0.01f;
+		auto ApplyValue = [&](float rawVal) -> bool {
+			float v = SnapToStep(rawVal - minV, step) + minV;
+			v = std::clamp(v, minV, maxV);
+			if (*value == v)
+				return false;
+			*value = v;
+			return true;
+		};
+
+		// Nudge by exactly 1 step with -/+ buttons or Left/Right arrows while hovering
+		int nudgeDir = 0;
+		if (btnMouseL & 1)
+		{
+			if (isHoverMinus) nudgeDir = -1;
+			else if (isHoverPlus) nudgeDir = 1;
+		}
+		if ((isHoverRow || activeSlider == value) && nudgeDir == 0)
+		{
+			if (btnLeft & 1) nudgeDir = -1;
+			else if (btnRight & 1) nudgeDir = 1;
+		}
+		if (nudgeDir != 0)
+		{
+			if (ApplyValue(*value + nudgeDir * nudgeStep))
+				SaveConfig();
+		}
 
 		// Start dragging on click
-		if (IsHovering && (btnMouseL & 1))
+		if (isHoverBar && (btnMouseL & 1))
+		{
 			activeSlider = value;
+			activeSliderChanged = false;
+			dragAnchorX = cgDC_cursorx;
+			dragAnchorValue = *value;
+			dragFineMode = (btnShift < 0);
+		}
 
 		// Stop dragging when mouse released
 		if (!(btnMouseL < 0))
 		{
 			if (activeSlider == value)
-				activeSlider = nullptr;
+				FlushPendingSliderSave();
 		}
 
-		// Update value while dragging
+		// Update value while dragging (hold Shift for 15% relative precision drag)
 		if (activeSlider == value && (btnMouseL < 0))
 		{
-			float t = (cgDC_cursorx - x) / w;
-			t = std::clamp(t, 0.0f, 1.0f);
+			const bool fineNow = (btnShift < 0);
+			if (fineNow != dragFineMode)
+			{
+				dragAnchorX = cgDC_cursorx;
+				dragAnchorValue = *value;
+				dragFineMode = fineNow;
+			}
 
-			float v = minV + t * (maxV - minV);
-			v = SnapToStep(v - minV, step) + minV;
-			v = std::clamp(v, minV, maxV);
+			float v = 0.0f;
+			if (fineNow)
+			{
+				const float deltaT = ((cgDC_cursorx - dragAnchorX) / barW) * fineDragScale;
+				v = dragAnchorValue + deltaT * (maxV - minV);
+			}
+			else
+			{
+				const float t = std::clamp((cgDC_cursorx - barX) / barW, 0.0f, 1.0f);
+				v = minV + t * (maxV - minV);
+			}
 
-			*value = v;
+			if (ApplyValue(v))
+				activeSliderChanged = true;
 		}
 
 		// Visuals
-		const bool IsActive = (activeSlider == value);
+		const bool isActive = (activeSlider == value);
+		const vec_t* bg = (isHoverBar || isActive) ? colorMenuBgHl : colorMenuBg;
+		const vec_t* bo = (isHoverBar || isActive) ? colorMenuBoHl : colorMenuBo;
 
-		const vec_t* bg = (IsHovering || IsActive) ? colorMenuBgHl : colorMenuBg;
-		const vec_t* bo = (IsHovering || IsActive) ? colorMenuBoHl : colorMenuBo;
+		auto DrawNudgeButton = [&](float bx, const char* glyph, bool hovering) {
+			const vec_t* btnBg = hovering
+				? (btnMouseL < 0 ? colorMenuBgPr : colorMenuBgHl)
+				: colorMenuBg;
+			const vec_t* btnBo = hovering
+				? (btnMouseL < 0 ? colorMenuBoPr : colorMenuBoHl)
+				: colorMenuBo;
+			DrawBoxBordered2D(bx, y, btnW, h, btnBg, btnBo, media.whiteShader);
+			DrawText(bx + btnW / 2.0f, y + h / 2.0f - 0.3f, 0.14f, 0.14f, colorWhite,
+				glyph, 0.0f, 0, 0, ITEM_ALIGN_CENTER2, &media.limboFont2);
+		};
+
+		DrawNudgeButton(minusX, "-", isHoverMinus);
+		DrawNudgeButton(plusX, "+", isHoverPlus);
 
 		// Slider background
-		DrawBoxBordered2D(x, y, w, h, bg, bo, media.whiteShader);
+		DrawBoxBordered2D(barX, y, barW, h, bg, bo, media.whiteShader);
 
 		// Fill amount
-		float t = (*value - minV) / (maxV - minV);
-		t = std::clamp(t, 0.0f, 1.0f);
-
-		const float fillW = w * t;
-		vec4_t fillCol = { bo[0], bo[1], bo[2], 0.65f };
-		DrawBox2D(x + 1.0f, y + 1.0f, fillW - 2.0f, h - 2.0f, fillCol, media.whiteShader);
+		const float t = std::clamp((*value - minV) / (maxV - minV), 0.0f, 1.0f);
+		const float fillW = barW * t;
+		if (fillW > 2.0f)
+		{
+			vec4_t fillCol = { bo[0], bo[1], bo[2], 0.65f };
+			DrawBox2D(barX + 1.0f, y + 1.0f, fillW - 2.0f, h - 2.0f, fillCol, media.whiteShader);
+		}
 
 		// Knob
 		const float knobW = 4.0f;
-		float knobX = x + fillW - knobW / 2.0f;
-		knobX = std::clamp(knobX, x, x + w - knobW);
+		float knobX = barX + fillW - knobW / 2.0f;
+		knobX = std::clamp(knobX, barX, barX + barW - knobW);
 		DrawBox2D(knobX, y, knobW, h, bo, media.whiteShader);
 
 		// Label + value text (above the bar)
-		float textY = y - 1.0f;
-
+		const float textY = y - 1.0f;
 		DrawText(x, textY, 0.14f, 0.14f, colorWhite, label,
 			0.0f, 0, ITEM_TEXTSTYLE_SHADOWED, ITEM_ALIGN_LEFT, &media.limboFont2);
 
@@ -425,6 +523,9 @@ namespace ui
 		// DoSyscall(CG_KEY_ISDOWN, K_MOUSE1)?
 		btnDelete = GetAsyncKeyState(VK_DELETE);
 		btnMouseL = GetAsyncKeyState(VK_LBUTTON);
+		btnLeft = GetAsyncKeyState(VK_LEFT);
+		btnRight = GetAsyncKeyState(VK_RIGHT);
+		btnShift = GetAsyncKeyState(VK_SHIFT);
 
 		DrawBoxedText(10.0f, 10.0f, 0.16f, 0.16f, colorWhite, XorString("^1CC^7Hook^1:^9Reloaded"), 
 			0.0f, 0, ITEM_TEXTSTYLE_NORMAL, ITEM_ALIGN_LEFT, &media.limboFont1, colorMenuBg, colorMenuBo);
@@ -435,11 +536,18 @@ namespace ui
 
 			// Disable user input block and mouse capturing
 			if (!showMenu)
+			{
+				FlushPendingSliderSave();
 				DoSyscall(CG_KEY_SETCATCHER, DoSyscall(CG_KEY_GETCATCHER) & ~(KEYCATCH_MESSAGE | KEYCATCH_CGAME));
+			}
 		}
 
 		if (!showMenu)
 			return;
+
+		// Flush pending slider save if mouse was released while another tab was active
+		if (!(btnMouseL < 0) && activeSlider != nullptr)
+			FlushPendingSliderSave();
 
 		// Block user input for CGame and capture mouse move events
 		DoSyscall(CG_KEY_SETCATCHER, DoSyscall(CG_KEY_GETCATCHER) | KEYCATCH_CGAME | KEYCATCH_MESSAGE);
@@ -480,6 +588,10 @@ namespace ui
 			DrawSliderFloat(menuX + 120, menuY + 85, 110, 7, XorString("Head Trace Step"), &cfg.aimbotHeadBoxTraceStep, 0.05f, 2.0f, 0.05f);
 			DrawSliderFloat(menuX + 120, menuY + 95, 110, 7, XorString("Body Trace Step"), &cfg.aimbotBodyBoxTraceStep, 0.05f, 2.0f, 0.05f);
 			DrawSliderFloat(menuX + 120, menuY + 105, 110, 7, XorString("Head Height Offset"), &cfg.aimbotHeadHeightOffset, -10.0f, 10.0f, 0.25f);
+			DrawText(menuX + 120, menuY + 121, 0.11f, 0.11f, colorCheckbox,
+				XorString("-/+ or Arrows: 1 step"), 0.0f, 0, 0, ITEM_ALIGN_LEFT, &media.limboFont2);
+			DrawText(menuX + 120, menuY + 128, 0.11f, 0.11f, colorCheckbox,
+				XorString("Hold Shift drag: fine mode"), 0.0f, 0, 0, ITEM_ALIGN_LEFT, &media.limboFont2);
 			break;
 		case 1: // Visuals
 			DrawCheckbox(menuX + 10, menuY + 35, XorString("Scoped Walk"), &cfg.scopedWalk);
